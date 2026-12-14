@@ -227,6 +227,8 @@ Deliberate differences:
   in-process, so it never sees one.
 - `SERVER_NAME`, and the version, which is this package's npm semver, not
   the hosted tool-surface one.
+- Large inline SWIFT, NAICS, and ISO-2 country enums are replaced with hints
+  by `compactReferenceEnums`; hosted keeps the raw enum arrays.
 
 Regenerate from the public spec the way blindpay-v2's `mcp-sync.yml` builds
 it: `bun scripts/openapi-public-filter.ts --in apps/api/openapi.json --out

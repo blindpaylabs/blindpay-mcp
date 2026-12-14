@@ -1,6 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dereference, hasRequiredFields, inputSchemasFromOpenApi, routeKey, webhookEventsFromOpenApi } from './openapi.mts';
+import {
+  compactReferenceEnums,
+  dereference,
+  hasRequiredFields,
+  inputSchemasFromOpenApi,
+  routeKey,
+  webhookEventsFromOpenApi,
+} from './openapi.mts';
 
 const components = {
   schemas: {
@@ -125,4 +132,110 @@ test('webhookEventsFromOpenApi sorts events and resolves payloads', () => {
   );
   assert.deepEqual(events[0].payloadSchema, components.schemas.PayoutEvent);
   assert.deepEqual(events[2].payloadSchema, {});
+});
+
+const largeEnum = (prefix: string, count = 120) => Array.from({ length: count }, (_, i) => `${prefix}_${i}`);
+
+test('compactReferenceEnums strips explicit large reference enums across nested schemas and preserves metadata', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      requestBody: {
+        allOf: [
+          {
+            type: 'object',
+            properties: {
+              swift_payment_code: { type: ['string', 'null'], enum: largeEnum('ae_swift'), example: 'bh_swift_afl' },
+              business_industry: {
+                type: ['string', 'null'],
+                description: 'Business NAICS.',
+                enum: largeEnum('naics'),
+                example: '541511',
+              },
+              country: { type: 'string', enum: largeEnum('cc'), example: 'US' },
+              owners: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id_doc_country: { type: 'string', enum: largeEnum('cc'), example: 'BR' },
+                  },
+                },
+              },
+              network: { type: 'string', enum: ['base', 'polygon', 'solana'], example: 'base' },
+              future_large_enum: {
+                type: 'string',
+                enum: largeEnum('v', 150),
+              },
+            },
+          },
+        ],
+      },
+    },
+  };
+
+  const result = compactReferenceEnums(schema) as any;
+  const props = result.properties.requestBody.allOf[0].properties;
+
+  assert.deepEqual(props.swift_payment_code, {
+    type: ['string', 'null'],
+    example: 'bh_swift_afl',
+    description:
+      'SWIFT purpose-of-payment code. Call GetV1AvailableBankDetails with rail "international_swift" for the labeled list.',
+  });
+  assert.deepEqual(props.business_industry, {
+    type: ['string', 'null'],
+    example: '541511',
+    description: 'Business NAICS. 6-digit NAICS industry code. Call GetV1AvailableNaics for the labeled list.',
+  });
+  assert.deepEqual(props.country, {
+    type: 'string',
+    example: 'US',
+    description: 'ISO 3166-1 alpha-2 country code (e.g. US, BR, DE).',
+  });
+  assert.deepEqual(props.owners.items.properties.id_doc_country, {
+    type: 'string',
+    example: 'BR',
+    description: 'ISO 3166-1 alpha-2 country code (e.g. US, BR, DE).',
+  });
+  // Non-target enums are untouched regardless of size.
+  assert.deepEqual(props.network.enum, ['base', 'polygon', 'solana']);
+  assert.equal(props.future_large_enum.enum.length, 150);
+});
+
+test('compactReferenceEnums leaves target fields unchanged when enum is absent or a small subset', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      country: { type: 'string' },
+      id_doc_country: { type: 'string', enum: ['US', 'CA'] },
+    },
+  };
+  assert.deepEqual(compactReferenceEnums(schema), schema);
+});
+
+test('inputSchemasFromOpenApi applies compactReferenceEnums to operation schemas', () => {
+  const inputSchemas = inputSchemasFromOpenApi({
+    components: {},
+    paths: {
+      '/v1/instances/{instance_id}/customers': {
+        post: {
+          requestBody: jsonBody({
+            type: 'object',
+            properties: {
+              country: { type: 'string', enum: largeEnum('cc'), example: 'US' },
+              type: { type: 'string', enum: ['individual', 'business'] },
+            },
+            required: ['country', 'type'],
+          }),
+        },
+      },
+    },
+  });
+
+  const body = inputSchemas.get(routeKey('post', '/v1/instances/{instance_id}/customers'))?.properties
+    .requestBody as any;
+  assert.equal('enum' in body.properties.country, false);
+  assert.match(body.properties.country.description, /ISO 3166-1 alpha-2/);
+  assert.deepEqual(body.properties.type.enum, ['individual', 'business']);
 });

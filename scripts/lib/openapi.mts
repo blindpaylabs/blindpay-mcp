@@ -71,11 +71,65 @@ export function routeKey(method: string, path: string): string {
 }
 
 /**
+ * Reference-catalog fields whose large inline enums bloat MCP `tools/list`
+ * without usable labels for an agent.
+ */
+const MIN_REFERENCE_ENUM_SIZE = 100;
+const COUNTRY_CODE_HINT = 'ISO 3166-1 alpha-2 country code (e.g. US, BR, DE).';
+const REFERENCE_ENUM_HINTS = new Map<string, string>([
+  [
+    'swift_payment_code',
+    'SWIFT purpose-of-payment code. Call GetV1AvailableBankDetails with rail "international_swift" for the labeled list.',
+  ],
+  ['business_industry', '6-digit NAICS industry code. Call GetV1AvailableNaics for the labeled list.'],
+  ['country', COUNTRY_CODE_HINT],
+  ['id_doc_country', COUNTRY_CODE_HINT],
+  ['sepa_beneficiary_country', COUNTRY_CODE_HINT],
+  ['faster_payments_beneficiary_country', COUNTRY_CODE_HINT],
+  ['swift_bank_country', COUNTRY_CODE_HINT],
+  ['swift_beneficiary_country', COUNTRY_CODE_HINT],
+  ['swift_intermediary_bank_country', COUNTRY_CODE_HINT],
+]);
+
+function compactProperty(name: string, schema: unknown): unknown {
+  const node = compactReferenceEnums(schema);
+  const hint = REFERENCE_ENUM_HINTS.get(name);
+  if (!hint || !node || typeof node !== 'object' || Array.isArray(node)) return node;
+  const obj = node as Record<string, unknown>;
+  if (!Array.isArray(obj.enum) || obj.enum.length < MIN_REFERENCE_ENUM_SIZE) return node;
+
+  const { enum: _enum, description, ...rest } = obj;
+  const prefix = typeof description === 'string' ? description.trim() : '';
+  return { ...rest, description: prefix ? `${prefix} ${hint}` : hint };
+}
+
+/**
+ * Strips the inline `enum` array from the explicit reference-catalog fields in
+ * REFERENCE_ENUM_HINTS and appends a lookup hint to `description`. All other
+ * enums are left untouched.
+ */
+export function compactReferenceEnums(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(compactReferenceEnums);
+  if (!node || typeof node !== 'object') return node;
+
+  return Object.fromEntries(
+    Object.entries(node as Record<string, unknown>).map(([key, value]) => {
+      if (key === 'properties' && value && typeof value === 'object' && !Array.isArray(value)) {
+        const props = Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, compactProperty(k, v)]);
+        return [key, Object.fromEntries(props)];
+      }
+      return [key, compactReferenceEnums(value)];
+    }),
+  );
+}
+
+/**
  * Each operation's MCP inputSchema, keyed by routeKey: parameters by
  * name, then the JSON body under `requestBody`, required whenever it has
- * required fields. The spec's schemas are kept as they are, where
- * openapi-mcp-generator turns integer into number, drops examples and copies
- * the body's description in. Port of the inputSchema half of
+ * required fields. The spec's schemas are kept as they are (except for
+ * `compactReferenceEnums` stripping the large inline reference catalogs),
+ * where openapi-mcp-generator turns integer into number, drops examples and
+ * copies the body's description in. Port of the inputSchema half of
  * `generateToolsFromOpenApi` in tool-gen.ts, minus its instance-param rewrite:
  * here that param keeps its spec schema and stays required, and
  * clientInputSchema relaxes it when BLINDPAY_INSTANCE_ID is set.
@@ -105,7 +159,12 @@ export function inputSchemasFromOpenApi(doc: { paths?: unknown; components?: unk
         if (op.requestBody?.required || hasRequiredFields(body)) required.push('requestBody');
       }
 
-      inputSchemas.set(routeKey(method, path), { type: 'object', properties, ...(required.length > 0 ? { required } : {}) });
+      const inputSchema: InputSchema = {
+        type: 'object',
+        properties,
+        ...(required.length > 0 ? { required } : {}),
+      };
+      inputSchemas.set(routeKey(method, path), compactReferenceEnums(inputSchema) as InputSchema);
     }
   }
 
