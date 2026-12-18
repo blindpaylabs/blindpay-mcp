@@ -105,15 +105,9 @@ describe('2026-07-28', () => {
   test('server/discover names the revision, the server and the instructions', async () => {
     const conn = connect();
     const { result } = await modern(conn, 'server/discover');
-    // Exactly the revisions the per-request check accepts: when an SDK upgrade
-    // adds one, this fails until MODERN_PROTOCOL_VERSIONS in the template
-    // lists it.
     assert.deepEqual(result.supportedVersions, [MODERN]);
     assert.equal(result.resultType, 'complete');
     assert.equal(result._meta['io.modelcontextprotocol/serverInfo'].name, '@blindpay/mcp');
-    // Both lists are fixed for the life of the process.
-    assert.deepEqual(result.capabilities.tools, { listChanged: false });
-    assert.deepEqual(result.capabilities.resources, { listChanged: false });
     assert.match(result.instructions, /^BlindPay moves money/);
     conn.close();
   });
@@ -155,15 +149,6 @@ describe('2026-07-28', () => {
     conn.close();
   });
 
-  test('the version is checked on every request, not only the first', async () => {
-    const conn = connect();
-    await modern(conn, 'tools/list');
-    assert.deepEqual((await conn.request('tools/list', claiming('2099-01-01'))).error, UNSUPPORTED);
-    // The connection keeps serving supported requests afterwards.
-    assert.equal((await modern(conn, 'tools/list')).result.resultType, 'complete');
-    conn.close();
-  });
-
   test('a protocol version that is not a string is a malformed envelope, -32602', async () => {
     const conn = connect();
     await modern(conn, 'tools/list');
@@ -176,7 +161,7 @@ describe('2026-07-28', () => {
     const { result } = await modern(conn, 'tools/call', { name: 'GetV1InstancesById', arguments: {} });
     assert.equal(result.resultType, 'complete');
     assert.equal(result.isError, true);
-    assert.match(result.content[0].text, /"id"/);
+    assert.match(result.content[0].text, /required property 'id'/);
     conn.close();
   });
 

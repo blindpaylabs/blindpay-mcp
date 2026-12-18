@@ -11,19 +11,11 @@ dotenv.config();
 
 import {
   McpServer,
-  PROTOCOL_VERSION_META_KEY,
   fromJsonSchema,
-  isJSONRPCRequest,
-  UnsupportedProtocolVersionError,
-  type CallToolResult,
-  type JSONRPCErrorResponse,
-  type JSONRPCRequest,
-  type JsonSchemaType,
   type ToolAnnotations,
-  type Transport,
+  type CallToolResult,
 } from '@modelcontextprotocol/server';
-import { StdioServerTransport, serveStdio } from '@modelcontextprotocol/server/stdio';
-import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/server/validators/cf-worker';
+import { serveStdio } from '@modelcontextprotocol/server/stdio';
 
 import axios, { type AxiosRequestConfig, type AxiosError } from 'axios';
 
@@ -80,8 +72,7 @@ const DOCS =
   'Docs for agents: https://blindpay.com/docs/llms.txt (full text at https://blindpay.com/docs/llms-full.txt).';
 
 /**
- * Server instructions the full profile sends (in `server/discover` on
- * 2026-07-28, in `initialize` on 2025-era clients). Same text as the
+ * Server instructions the full profile sends on `initialize`. Same text as the
  * hosted server's SERVER_INSTRUCTIONS (blindpay-v2
  * apps/api/src/shared/public-mcp/instructions.ts) except the second sentence,
  * which depends on BLINDPAY_INSTANCE_ID here. Change both together.
@@ -136,7 +127,8 @@ ${DOCS}`;
 
 /**
  * What the profile changes besides the tool list, mirroring the hosted
- * endpoints: the server instructions, and whether trace_id is
+ * endpoints: the instructions sent on `initialize` (2025-era clients) or
+ * `server/discover` (2026-07-28), and whether trace_id is
  * dropped from JSON responses (only /mcp/readonly drops it).
  */
 const PROFILE =
@@ -1165,7 +1157,7 @@ function envInstanceParam(def: McpToolDefinition): string | undefined {
  * the model has to pass the instance id, so the generated schema is kept.
  * Arguments are validated against this schema, as on the hosted server.
  */
-function clientInputSchema(def: McpToolDefinition): JsonSchemaType {
+function clientInputSchema(def: McpToolDefinition): any {
   const param = envInstanceParam(def);
   if (!param) return def.inputSchema;
   const { required: generatedRequired = [], ...schema } = def.inputSchema;
@@ -1181,57 +1173,6 @@ function clientInputSchema(def: McpToolDefinition): JsonSchemaType {
     },
     ...(required.length > 0 && { required }),
   };
-}
-
-/**
- * Validates tool arguments against each tool's JSON Schema before the handler
- * runs. `@cfworker/json-schema` interprets the schema; the SDK's Node default
- * (Ajv) compiles it with `new Function`, and this server keeps eval out.
- */
-const schemaValidator = new CfWorkerJsonSchemaValidator();
-
-/**
- * The profile's tools in spec order, with their argument schemas compiled
- * once: `serveStdio` may call the server factory more than once (a
- * `server/discover` probe, then the connection).
- */
-const profileTools = Array.from(toolDefinitionMap.values())
-  .filter(isToolInProfile)
-  .map((def) => ({
-    def,
-    inputSchema: fromJsonSchema(clientInputSchema(def), schemaValidator),
-  }));
-
-/**
- * One MCP server for the profile: the tools, then the webhook resources.
- * The SDK answers both protocol eras from it (2026-07-28 `server/discover`
- * and per-request `_meta`, or the 2025 `initialize` handshake), so nothing
- * here depends on which one the client speaks. Both lists are fixed for the
- * life of the process, so `listChanged` is false: the SDK would otherwise
- * advertise list-changed notifications it never sends.
- */
-function buildServer(): McpServer {
-  const mcpServer = new McpServer(
-    { name: SERVER_NAME, version: SERVER_VERSION },
-    {
-      instructions: PROFILE.instructions,
-      capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
-    }
-  );
-  for (const { def, inputSchema } of profileTools) {
-    mcpServer.registerTool(
-      def.name,
-      {
-        title: toolTitle(def.name),
-        description: def.description,
-        inputSchema,
-        annotations: toolAnnotations(def),
-      },
-      async (args) => executeApiTool(def.name, def, (args ?? {}) as JsonObject, securitySchemes)
-    );
-  }
-  registerWebhookResources(mcpServer);
-  return mcpServer;
 }
 
 /** Same shape as WebhookEvent in scripts/lib/openapi.mts, which produces it. */
@@ -1284,33 +1225,32 @@ const WEBHOOK_EVENTS_URI = 'blindpay://webhooks/events';
  * resource per event with its payload schema. Same names, URIs and text as
  * `webhookResources` on the hosted server.
  */
-const WEBHOOK_RESOURCES = [
-  {
-    name: 'webhook-events',
-    uri: WEBHOOK_EVENTS_URI,
-    title: 'Webhook events',
-    description: 'Every webhook event BlindPay sends, with a link to each payload schema',
-    text: JSON.stringify(
-      WEBHOOK_EVENTS.map(({ event, description, uri }) => ({ event, description, uri })),
-      null,
-      2
-    ),
-  },
-  ...WEBHOOK_EVENTS.map((event) => ({
-    name: `webhook-event-${event.event}`,
-    uri: event.uri,
-    title: `Webhook ${event.event}`,
-    description: event.description,
-    text: JSON.stringify(
-      { event: event.event, description: event.description, payload_schema: event.payloadSchema },
-      null,
-      2
-    ),
-  })),
-];
-
 function registerWebhookResources(mcpServer: McpServer): void {
-  for (const resource of WEBHOOK_RESOURCES) {
+  const resources = [
+    {
+      name: 'webhook-events',
+      uri: WEBHOOK_EVENTS_URI,
+      title: 'Webhook events',
+      description: 'Every webhook event BlindPay sends, with a link to each payload schema',
+      text: JSON.stringify(
+        WEBHOOK_EVENTS.map(({ event, description, uri }) => ({ event, description, uri })),
+        null,
+        2
+      ),
+    },
+    ...WEBHOOK_EVENTS.map((event) => ({
+      name: `webhook-event-${event.event}`,
+      uri: event.uri,
+      title: `Webhook ${event.event}`,
+      description: event.description,
+      text: JSON.stringify(
+        { event: event.event, description: event.description, payload_schema: event.payloadSchema },
+        null,
+        2
+      ),
+    })),
+  ];
+  for (const resource of resources) {
     mcpServer.registerResource(
       resource.name,
       resource.uri,
@@ -1320,6 +1260,36 @@ function registerWebhookResources(mcpServer: McpServer): void {
       })
     );
   }
+}
+
+/**
+ * Builds the MCP server, as `buildServer` on the hosted server does: the
+ * profile's tools in toolDefinitionMap order (2026-07-28 asks for a
+ * deterministic tools/list), each advertised with its raw JSON Schema and
+ * validated against it by the SDK before executeApiTool runs, plus the
+ * webhook resources. serveStdio calls it once per connection, for either era.
+ */
+function createServer(): McpServer {
+  const mcpServer = new McpServer(
+    { name: SERVER_NAME, version: SERVER_VERSION },
+    { instructions: PROFILE.instructions }
+  );
+  for (const def of toolDefinitionMap.values()) {
+    if (!isToolInProfile(def)) continue;
+    mcpServer.registerTool(
+      def.name,
+      {
+        title: toolTitle(def.name),
+        description: def.description,
+        inputSchema: fromJsonSchema(clientInputSchema(def)),
+        annotations: toolAnnotations(def),
+      },
+      async (args: unknown) =>
+        executeApiTool(def.name, def, (args ?? {}) as JsonObject, securitySchemes)
+    );
+  }
+  registerWebhookResources(mcpServer);
+  return mcpServer;
 }
 
 /**
@@ -1442,8 +1412,7 @@ async function acquireOAuth2Token(
  *
  * @param toolName Name of the tool to execute
  * @param definition Tool definition
- * @param toolArgs Arguments, already validated by the SDK against the tool's
- *   input schema (the one the client was given: see clientInputSchema)
+ * @param toolArgs Arguments provided by the user
  * @param allSecuritySchemes Security schemes from the OpenAPI spec
  * @returns Call tool result
  */
@@ -1454,11 +1423,16 @@ async function executeApiTool(
   allSecuritySchemes: Record<string, any>
 ): Promise<CallToolResult> {
   try {
+    // The SDK has already validated toolArgs against clientInputSchema.
+    let validatedArgs: JsonObject = toolArgs;
+
     // BLINDPAY_INSTANCE_ID then wins over a model-supplied value, as the
     // hosted server's credential-bound instance does: the key only works on
     // its own instance anyway.
     const instanceParam = envInstanceParam(definition);
-    const args: JsonObject = instanceParam ? { ...toolArgs, [instanceParam]: ENV_INSTANCE_ID } : toolArgs;
+    if (instanceParam) {
+      validatedArgs = { ...validatedArgs, [instanceParam]: ENV_INSTANCE_ID };
+    }
 
     // Prepare URL, query parameters, headers, and request body
     let urlPath = definition.pathTemplate;
@@ -1468,7 +1442,7 @@ async function executeApiTool(
 
     // Apply parameters to the URL path, query, or headers
     definition.executionParameters.forEach((param) => {
-      const value = args[param.name];
+      const value = validatedArgs[param.name];
       if (typeof value !== 'undefined' && value !== null) {
         if (param.in === 'path') {
           urlPath = urlPath.replace(`{${param.name}}`, encodeURIComponent(String(value)));
@@ -1489,8 +1463,8 @@ async function executeApiTool(
     const requestUrl = API_BASE_URL ? `${API_BASE_URL}${urlPath}` : urlPath;
 
     // Handle request body if needed
-    if (definition.requestBodyContentType && typeof args['requestBody'] !== 'undefined') {
-      requestBodyData = args['requestBody'];
+    if (definition.requestBodyContentType && typeof validatedArgs['requestBody'] !== 'undefined') {
+      requestBodyData = validatedArgs['requestBody'];
       headers['content-type'] = definition.requestBodyContentType;
     }
 
@@ -1736,71 +1710,13 @@ async function executeApiTool(
 }
 
 /**
- * The 2026-07-28+ revisions this server speaks: what `server/discover`
- * answers with `supportedVersions` under the pinned SDK. The SDK doesn't
- * export the list; scripts/stdio-server.test.mts fails if they drift apart.
- */
-const MODERN_PROTOCOL_VERSIONS = ['2026-07-28'];
-
-/**
- * The -32022 answer for a request whose `_meta` names a revision this server
- * doesn't speak, or undefined when it names a supported one or none (the
- * 2025 era). A non-string claim is left to the SDK, which rejects a malformed
- * envelope with -32602.
- */
-function unsupportedVersionError(request: JSONRPCRequest): JSONRPCErrorResponse | undefined {
-  const meta = (request.params as { _meta?: Record<string, unknown> } | undefined)?._meta;
-  const requested = meta?.[PROTOCOL_VERSION_META_KEY];
-  if (typeof requested !== 'string' || MODERN_PROTOCOL_VERSIONS.includes(requested)) return undefined;
-  const { code, message, data } = new UnsupportedProtocolVersionError({ supported: MODERN_PROTOCOL_VERSIONS, requested });
-  return { jsonrpc: '2.0', id: request.id, error: { code, message, data } };
-}
-
-/**
- * Stdio transport that answers any request claiming a revision this server
- * doesn't speak with UnsupportedProtocolVersionError (-32022). The spec checks
- * the version per request ("the server accepts or rejects each request
- * independently"); serveStdio 2.4.0 checks it only on the opening message and
- * passes later ones through. The error is the one serveStdio gives an opening
- * request, so a client sees the same answer either way. Requests without a
- * claim (the 2025 era) pass through untouched. StdioServerTransport has no
- * send options, session id or protocol-version hook, so `start`, `send` and
- * `close` are all there is to forward.
- *
- * Remove this wrapper, MODERN_PROTOCOL_VERSIONS and unsupportedVersionError
- * once serveStdio checks the version on every request: the "checked on every
- * request" test in scripts/stdio-server.test.mts then passes without them.
- */
-function versionCheckedStdioTransport(): Transport {
-  const inner = new StdioServerTransport();
-  const outer: Transport = {
-    start: () => inner.start(),
-    send: (message) => inner.send(message),
-    close: () => inner.close(),
-  };
-  inner.onclose = () => outer.onclose?.();
-  inner.onerror = (error) => outer.onerror?.(error);
-  inner.onmessage = (message) => {
-    const rejection = isJSONRPCRequest(message) ? unsupportedVersionError(message) : undefined;
-    if (!rejection) {
-      outer.onmessage?.(message);
-      return;
-    }
-    inner.send(rejection).catch((error: Error) => outer.onerror?.(error));
-  };
-  return outer;
-}
-
-/**
  * Main function to start the server
  */
 async function main() {
-  // serveStdio reads the client's opening message and serves 2026-07-28
-  // natively, or a 2025-era `initialize` handshake from the same factory.
+  // legacy defaults to 'serve': clients that still open with `initialize` keep working.
   try {
-    serveStdio(buildServer, {
-      transport: versionCheckedStdioTransport(),
-      onerror: (error) => console.error('MCP stdio error:', error),
+    serveStdio(createServer, {
+      onerror: (error) => console.error('MCP transport error:', error),
     });
     console.error(`${SERVER_NAME} MCP Server (v${SERVER_VERSION}, profile=${TOOL_PROFILE}) running on stdio`);
   } catch (error) {
