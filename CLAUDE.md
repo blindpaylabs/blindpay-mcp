@@ -13,7 +13,7 @@ npm run check-plugin      # Static gate: fails if plugins/blindpay breaks a Clau
 npm run check-openai-plugin  # Static gate: fails if plugins/openai breaks an OpenAI submission limit or leaves /mcp/readonly
 npm run check-versions    # Static gate: fails if a store manifest's version differs from package.json
 npm run check-connector   # Live check: walks the OAuth sign-in of Claude, Claude Code, VS Code, ChatGPT, Cursor and Grok Build against mcp.blindpay.com/mcp/readonly (not in CI)
-npm test                  # Unit tests for scripts/lib (node:test via tsx)
+npm test                  # Unit tests for scripts/lib, and scripts/stdio-server.test.mts (node:test via tsx)
 npm run pack:openai       # ZIP for the ChatGPT/Codex plugin directory, in build-plugins/
 ```
 
@@ -83,6 +83,8 @@ scripts/check-plugin.mts    # Claude directory gate for plugins/blindpay,
                             # used by ci.yml. Reads tracked files only.
 scripts/lib/plugin-check.mts  # Pure rules behind check-plugin, with
                             # plugin-check.test.mts next to it.
+scripts/stdio-server.test.mts  # Raw JSON-RPC over stdio against src/index.ts,
+                            # in both protocol eras. Calls no BlindPay API.
 scripts/check-connector.mts # Live sign-in check for the directory
                             # connector. Stops at the BlindPay sign-in page,
                             # so it creates no grants or tokens.
@@ -293,7 +295,7 @@ Listing copy for both submissions is in `assets/LISTING.md`.
 Run `npm run check-connector` before a directory submission and after any
 auth change in blindpay-v2 or Clerk. It checks what the OAuth clients of
 Claude, VS Code and ChatGPT need and the MCP spec doesn't spell out: a 401 with a `resource_metadata`
-pointer, `resource` equal to the URL exactly, CIMD with public-client auth
+pointer, for a 2025-era `initialize` and for a 2026-07-28 `server/discover`, `resource` equal to the URL exactly, CIMD with public-client auth
 (Clerk has no DCR endpoint), S256, `invalid_grant` on a bad refresh token, and
 that claude.ai's, Claude Code's, VS Code's and ChatGPT's client metadata
 documents reach the sign-in page while an undeclared redirect is refused.
