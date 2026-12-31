@@ -1,6 +1,6 @@
 <h1>BlindPay MCP Server<img src="./assets/logo-512.png" align="right" width="102"/></h1>
 
-[![chat on Discord](https://img.shields.io/discord/856971667393609759.svg?logo=discord)](https://discord.gg/2DFKYaxjpp)
+[Chat on Discord](https://discord.gg/x7ap6Gkbe9)
 [![twitter](https://img.shields.io/twitter/follow/blindpay?style=social)](https://twitter.com/intent/follow?screen_name=blindpay)
 [![npm version](https://img.shields.io/npm/v/@blindpay/mcp.svg)](https://www.npmjs.com/package/@blindpay/mcp)
 [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_MCP-0098FF?logo=visualstudiocode)](https://vscode.dev/redirect/mcp/install?name=blindpay&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fmcp.blindpay.com%2Fmcp%22%7D)
@@ -15,7 +15,7 @@ This MCP server provides AI assistants (Cursor, Claude Code, Codex, etc.) with a
 - Process payouts and payins on multiple blockchains
 - Create quotes and get FX rates
 - Manage virtual accounts and blockchain wallets
-- Configure webhooks and API keys
+- Configure webhooks
 - And more...
 
 ## Two ways to connect
@@ -28,7 +28,7 @@ This MCP server provides AI assistants (Cursor, Claude Code, Codex, etc.) with a
 | MCP protocol | 2026-07-28, with 2025-era fallback | 2026-07-28, with 2025-era fallback |
 | Works in | Claude, ChatGPT, Cursor, VS Code, Grok, any remote-capable client | Any stdio MCP client |
 
-Both expose the same tools, the same server instructions (call order, units, test amounts) and the same webhook event resources at `blindpay://webhooks/events`. The remote server needs no API key: the client opens a browser, you sign in and pick an instance, and the token is scoped to your role on it.
+Both expose the same server instructions (call order, units, test amounts) and the same webhook event resources at `blindpay://webhooks/events`. The remote server needs no API key: the client opens a browser, you sign in and pick an instance, and the token is scoped to your role on it.
 
 ### Tool profiles
 
@@ -36,7 +36,7 @@ Set `BLINDPAY_MCP_PROFILE` on the local server to choose which tools are exposed
 
 | Profile | Tools | Use when |
 | --- | --- | --- |
-| `full` (default) | Every public API operation, including payouts and transfers | Building or operating with an AI coding assistant |
+| `full` (default) | Every tool, including payouts and transfers | Building or operating with an AI coding assistant |
 | `readonly` | `GET` operations only: status, balances, history. Leaves out the wallet sign-message, webhook secret and webhook portal-access tools, and drops `trace_id` from JSON responses, like `/mcp/readonly` | Consumer assistants, or any place a tool that moves money is unwanted |
 
 Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`) derived from its HTTP verb, so clients can gate confirmations themselves.
@@ -220,7 +220,7 @@ Enable **Developer Mode** in **Settings → Connectors → Advanced**, then **Cr
 
 ### Grok
 
-**Grok Build plugin (recommended):** install `blindpay` from the xAI plugin marketplace. The plugin ships both remote HTTP MCP endpoints:
+**Grok Build plugin:** `blindpay` is not listed in the xAI plugin marketplace yet. Use the custom connector below. The plugin ships both remote HTTP MCP endpoints:
 
 | Server | URL | Scope |
 | --- | --- | --- |
